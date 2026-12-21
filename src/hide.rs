@@ -49,21 +49,34 @@ pub struct Settings {
     pub sulist: bool,
 }
 
-pub fn settings(c: &Container) -> Result<Settings> {
-    let out = c.magisk_cli(&["--sqlite", "SELECT key,value FROM settings WHERE key IN ('zygisk','sulist')"])?;
+fn parse_settings(out: &str) -> Settings {
     let mut s = Settings { zygisk: false, sulist: false };
     for line in out.lines() {
-        for kv in line.split('|') {
-            if let Some((k, v)) = kv.split_once('=') {
-                match k {
-                    "zygisk" => s.zygisk = v == "1",
-                    "sulist" => s.sulist = v == "1",
+        let mut key = None;
+        let mut value = None;
+        for field in line.split('|') {
+            if let Some((column, field_value)) = field.split_once('=') {
+                match column {
+                    "key" => key = Some(field_value),
+                    "value" => value = Some(field_value),
                     _ => {}
                 }
             }
         }
+        if let (Some(key), Some(value)) = (key, value) {
+            match key {
+                "zygisk" => s.zygisk = value == "1",
+                "sulist" => s.sulist = value == "1",
+                _ => {}
+            }
+        }
     }
-    Ok(s)
+    s
+}
+
+pub fn settings(c: &Container) -> Result<Settings> {
+    let out = c.magisk_cli(&["--sqlite", "SELECT key,value FROM settings WHERE key IN ('zygisk','sulist')"])?;
+    Ok(parse_settings(&out))
 }
 
 pub fn set_setting(c: &Container, key: &str, value: bool) -> Result<()> {
@@ -135,5 +148,24 @@ pub fn sulist_status(c: &Container) -> Result<()> {
             Ok(())
         }
         Err(_) => bail!("cannot read sulist setting"),
+    }
+}
+
+#[cfg(test)]
+mod hide_tests {
+    use super::parse_settings;
+
+    #[test]
+    fn parses_magisk_sqlite_key_value_rows() {
+        let settings = parse_settings("key=zygisk|value=1\nkey=sulist|value=1\n");
+        assert!(settings.zygisk);
+        assert!(settings.sulist);
+    }
+
+    #[test]
+    fn missing_or_disabled_settings_default_to_false() {
+        let settings = parse_settings("key=zygisk|value=0\n");
+        assert!(!settings.zygisk);
+        assert!(!settings.sulist);
     }
 }
